@@ -27,7 +27,7 @@
         ];
         shellHook = ''
           export PATH=${llvm.clang-unwrapped}/bin:${llvm.lld}/bin:${llvm.bintools-unwrapped}/bin:${pkgs.cmake}/bin:${pkgs.ninja}/bin:$PATH
-          echo "clang $(clang --version | head -1) lld $(lld --version | head -1)"
+          echo "clang $(clang --version | head -1) $(ld.lld --version | head -1)"
           echo "riscv targets: $(clang --print-targets | grep -c riscv)"
           echo "use: nix develop .  ->  sh tools/build-guest.sh <work> <src> mm double|single"
         '';

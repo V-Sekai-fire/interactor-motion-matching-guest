@@ -3,31 +3,47 @@ name: release
 # mm.elf at both precisions, one Go pseudo-version tag per commit
 # (RFD66606-2312). The double-precision engine is the released load gate;
 # the single-precision Variant is proven by the planted refusals
-# (RFD66606-2391). Build runs in the nix devshell (flake.nix): the
-# unwrapped RISC-V clang 21 + lld + cmake + ninja + python3 stack that the
-# engine builds against.
+# (RFD66606-2391). The build runs in the nix devshell (flake.nix): the
+# unwrapped clang 21 + lld + cmake + ninja + python3 stack that the engine
+# builds against. Pull requests build and check both; only main and a
+# dispatch publish a draft release.
 
 on:
   workflow_dispatch:
   workflow_call:
+  pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     name: mm.elf ${{ matrix.precision }}
     strategy:
+      fail-fast: false
       matrix:
-        precision: [double, single]
-        wants: { double: 40, single: 24 }
+        include:
+          - precision: double
+            wants: 40
+            refuses: 24
+          - precision: single
+            wants: 24
+            refuses: 40
+    env:
+      WORK: ${{ github.workspace }}/weft
+      GUEST: ${{ github.workspace }}/weft/3-interactor/motion-matching-guest
+      ELF: ${{ github.workspace }}/weft/build/mm.${{ matrix.precision }}/mm.elf
+      OUT: ${{ github.workspace }}/out
     steps:
-      - uses: nix-action/gh-action-setup-nix@v1
+      - uses: cachix/install-nix-action@v32
       - uses: actions/checkout@v5
         with:
           path: weft/3-interactor/motion-matching-guest
@@ -39,83 +55,68 @@ jobs:
                    5-repository/riscv64-sysroot:repository-riscv64-sysroot; do
             git clone -q --depth 1 "https://github.com/V-Sekai-fire/${p#*:}" "${p%%:*}"
           done
-          echo "siblings: $(git -C 2-contract/guest-runtime rev-parse HEAD) $(git -C 5-repository/riscv64-sysroot rev-parse HEAD)"
 
       - name: Build ${{ matrix.precision }} in the nix devshell
         working-directory: weft/3-interactor/motion-matching-guest
-        env:
-          WORK: ${{ github.workspace }}/weft
-        run: |
-          # nix develop runs our flake's devshell; $WORK is the manifest root
-          # holding the guest and the two sibling checkouts.
-          nix develop . --command sh /dev/stdin <<DEV
-            sh tools/build-guest.sh "$WORK" "$WORK/3-interactor/motion-matching-guest" mm ${{ matrix.precision }}
-            # right-precision check
-            python3 tools/check-variant.py build/mm.${{ matrix.precision }}.elf ${{ matrix.wants }}
-            # planted refusal: the opposite precision is refused
-            echo "planted control ${{ matrix.precision }} -> wants ${{ matrix.wants }}"
-            if [ ${{ matrix.precision }} = double ]; then
-              python3 - build/mm.double.elf 24
-            elif [ ${{ matrix.precision }} = single ]; then
-              python3 - build/mm.single.elf 40
-            fi
-          DEV
+        # build-guest.sh also checks the ${{ matrix.wants }}-byte Variant.
+        run: nix develop . --command sh tools/build-guest.sh "$WORK" "$GUEST" mm ${{ matrix.precision }}
 
-      - name: Record the sibling pins the ELF ran against
+      - name: Planted refusal, the ${{ matrix.refuses }}-byte Variant is refused
         working-directory: weft/3-interactor/motion-matching-guest
         run: |
-          { echo "sysroot $(git -C $WORK/5-repository/riscv64-sysroot rev-parse HEAD 2>/dev/null)";
-            echo "runtime $(git -C $WORK/2-contract/guest-runtime rev-parse HEAD 2>/dev/null)"; } \
-            > build/mm.${{ matrix.precision }}.elf.siblings.txt
+          if python3 tools/check-variant.py "$ELF" ${{ matrix.refuses }}; then
+            echo "a ${{ matrix.precision }} ELF passed as a ${{ matrix.refuses }}-byte Variant: the check cannot fail" >&2
+            exit 1
+          fi
 
-      - name: Upload
-        uses: actions/upload-artifact@v4
+      - name: Name the ELF and record the sibling pins it was built against
+        run: |
+          mkdir -p "$OUT"
+          cp "$ELF" "$OUT/mm.${{ matrix.precision }}.elf"
+          { echo "sysroot $(git -C "$WORK/5-repository/riscv64-sysroot" rev-parse HEAD)"
+            echo "runtime $(git -C "$WORK/2-contract/guest-runtime" rev-parse HEAD)"; } \
+            > "$OUT/mm.${{ matrix.precision }}.elf.siblings.txt"
+          cat "$OUT/mm.${{ matrix.precision }}.elf.siblings.txt"
+          sha256sum "$OUT/mm.${{ matrix.precision }}.elf"
+
+      - uses: actions/upload-artifact@v4
         with:
           name: mm-elf-${{ matrix.precision }}
-          path: weft/3-interactor/motion-matching-guest/build/mm.*.elf
+          path: out/*
           if-no-files-found: error
 
   publish:
     needs: build
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
       - uses: actions/checkout@v5
-      - uses: nix-action/gh-action-setup-nix@v1
       - uses: actions/download-artifact@v4
         with:
-          name: mm-elf-double
-          path: build
-      - uses: actions/download-artifact@v4
-        with:
-          name: mm-elf-single
-          path: build
-
-      - name: Delete a draft release (one per tag)
-        uses: hugo19941994/delete-draft-releases@v3.0.0
-        with:
-          tag_name: ${{ github.ref_name }}
+          pattern: mm-elf-*
+          path: release
+          merge-multiple: true
 
       - name: Go pseudo-version tag (RFD66606-2312)
         id: tag
         run: |
-          TZ=UTC tag="v0.0.0-$(git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)-$(git rev-parse HEAD | cut -c1-12)"
+          set -eu
+          tag=$(TZ=UTC git log -1 --format='v0.0.0-%cd-%h' --date=format-local:%Y%m%d%H%M%S --abbrev=12)
+          echo "$tag" | grep -Eq '^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$' || { echo "bad tag $tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: Push the tag
-        if: steps.tag.outputs.tag != ''
-        run: git push origin ${{ steps.tag.outputs.tag }}
-
-      - name: Release with both ELFs and sibling pins
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            build/mm.double.elf
-            build/mm.single.elf
-            build/mm.double.elf.siblings.txt
-            build/mm.single.elf.siblings.txt
-          tag_name: ${{ steps.tag.outputs.tag }}
-          generate_release_notes: true
-          draft: true
-          prerelease: true
-          fail_on_unmatched_files: true
+      - name: Draft release with both ELFs and the sibling pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -eu
+          cd release && sha256sum mm.*.elf | tee SHA256SUMS && cd ..
+          git tag "$TAG" "$GITHUB_SHA" 2>/dev/null || true
+          git push origin "refs/tags/$TAG" || git ls-remote --exit-code origin "refs/tags/$TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber release/*
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --draft --prerelease \
+              --generate-notes release/*
+          fi

@@ -15,11 +15,11 @@ def main(elf_path, expected):
         d = f.read()
     i = d.find(b"SBXV")
     if i < 0 or i + 8 > len(d):
-        raise SystemExit(f"no .sandbox_variant SBXV marker at ${elf_path}")
+        raise SystemExit(f"no .sandbox_variant SBXV marker in {elf_path}")
     size = struct.unpack("<I", d[i + 4: i + 8])[0]
     if size != expected:
         raise SystemExit(f"refused: {elf_path} is a {size}-byte Variant, want {expected}")
-    print(f"${elf_path}: {len(d)} bytes, {size}-byte Variant (ok)")
+    print(f"{elf_path}: {len(d)} bytes, {size}-byte Variant (ok)")
 
 if __name__ == "__main__":
     main(sys.argv[1], int(sys.argv[2]))
