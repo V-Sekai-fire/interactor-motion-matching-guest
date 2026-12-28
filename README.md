@@ -7,6 +7,10 @@ contributors, MIT) without godot-cpp: the pose database, the trajectory and bone
 normalisation and weights, the weighted k-d tree, and the velocity spring that predicts the
 trajectory. `src/mm_core.hpp` holds the algorithm; `guest/mm/main.cpp` is only the guest API.
 
+## What it is for
+
+It picks, every frame, the recorded pose that best fits where a character is going, so a host gets a moving character from a stick direction.
+
 ## The motion database
 
 `data/kimodo-locomotion/` holds 54 clips on the SOMA skeleton (30 joints), each made 10 s long at 30 fps and stored at 60 fps (see
@@ -70,7 +74,7 @@ mm_step(dt, vx, vz, facing, mode, jump)            per frame -> clip, time, char
 mm_modes()                                         per kind: poses, usual speed
 ```
 
-## Build and check
+## Build and run
 
 ```
 elixir tools/build.exs --build=<dir>          # mm.elf, with the riscv64-sysroot checkout's clang on PATH
@@ -91,3 +95,11 @@ native test's.
 
 Kimodo-SOMA-RP-v1.1 is NVIDIA's model under the NVIDIA Open Model License; the clips are its output.
 Prompt inputs were made with an LLM2Vec encoder built on Meta Llama 3 (not part of this repository).
+
+## Status
+
+The `release` workflow builds `mm.elf` at both precisions, plants a refusal for each and drafts a release from `main`.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). The clips under `data/o3de-motionmatching` are Apache-2.0 OR MIT.
