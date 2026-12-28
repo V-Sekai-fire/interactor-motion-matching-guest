@@ -58,7 +58,7 @@ jobs:
       - name: The goal manifest's sibling checkouts
         working-directory: weft
         run: |
-          for p in 2-contract/guest-runtime:contract-guest-runtime 5-repository/riscv64-sysroot:repository-riscv64-sysroot; do
+          for p in 2-contract/guest-runtime:contract-runtime-guest 5-repository/riscv64-sysroot:repository-riscv64-sysroot; do
             git clone -q --depth 1 "https://github.com/V-Sekai-fire/${p#*:}" "${p%%:*}"
           done
       - name: mm.elf from a clean runner
