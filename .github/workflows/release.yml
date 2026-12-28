@@ -111,7 +111,8 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -eu
-          cd release && sha256sum mm.*.elf | tee SHA256SUMS && cd ..
+          cp CITATION.cff release/
+          cd release && sha256sum mm.*.elf mm.*.elf.siblings.txt CITATION.cff | tee SHA256SUMS && cd ..
           git tag "$TAG" "$GITHUB_SHA" 2>/dev/null || true
           git push origin "refs/tags/$TAG" || git ls-remote --exit-code origin "refs/tags/$TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
